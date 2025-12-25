@@ -1,0 +1,277 @@
+{
+  "name": "reddit Saved",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {}
+          ]
+        }
+      },
+      "id": "4883387c-9208-47c1-bb64-24086618c9d8",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "profile",
+        "details": "saved",
+        "returnAll": true
+      },
+      "id": "7286b6ff-1b61-47c9-bf61-99af32f99ee0",
+      "name": "Get Saved Items",
+      "type": "n8n-nodes-base.reddit",
+      "typeVersion": 1,
+      "position": [
+        -96,
+        112
+      ],
+      "credentials": {
+        "redditOAuth2Api": {
+          "id": "D57D5yPo1GQYzUQV",
+          "name": "Reddit account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "  const BASE_DIR = \"/RedditSaved\";\n  const RESET = false;  // Set to true for ONE run to start over\n  const POSTS_PER_RUN = 10;\n\n  // Helper functions\n  function slug(s) {\n    return (s || \"untitled\")\n      .replace(/[<>:\"/\\\\|?*]/g, \"-\")\n      .replace(/\\s+/g, \" \")\n      .trim()\n      .toLowerCase()\n      .replace(/[^a-z0-9 -]/g, \"\")\n      .replace(/ /g, \"-\")\n      .slice(0, 60);\n  }\n\n  function fmtDate(epochSeconds) {\n    const d = new Date((epochSeconds || Date.now() / 1000) * 1000);\n    const pad = n => String(n).padStart(2, \"0\");\n    return d.getFullYear() + \"-\" + pad(d.getMonth() + 1) + \"-\" + pad(d.getDate()) + \"_\" + pad(d.getHours()) + pad(d.getMinutes());\n  }\n\n  // Index-based checkpoint system\n  const staticData = $getWorkflowStaticData(\"global\");\n  if (RESET) {\n    staticData.processedIndex = 0;\n  }\n\n  const startIndex = staticData.processedIndex || 0;\n  const input = $items();\n  const endIndex = Math.min(startIndex + POSTS_PER_RUN, input.length);\n\n  console.log(\"Processing Reddit items \" + startIndex + \" to \" + (endIndex - 1) + \" of \" + input.length + \" total\");\n\n  const out = [];\n  const seenPosts = new Set();\n\n  // Process the specific slice of items\n  for (let i = startIndex; i < endIndex; i++) {\n    const raw = input[i].json || {};\n    const data = raw.data || raw;\n    const fullname = data.name || raw.name || \"\";\n\n    // Get parent post ID\n    const parentT3 = fullname.startsWith(\"t1_\") ? (data.link_id || \"\") : fullname;\n    const postId = parentT3.replace(/^t3_/, \"\");\n\n    if (!postId || seenPosts.has(postId)) continue;\n    seenPosts.add(postId);\n\n    // Extract post data\n    const title = data.title || (data.body ? data.body.slice(0, 80) + \"...\" : \"Untitled\");\n    const createdUtc = data.created_utc || Math.floor(Date.now() / 1000);\n    const subreddit = data.subreddit_name_prefixed || \"r/unknown\";\n    const permalink = data.permalink ? \"https://www.reddit.com\" + data.permalink : \"\";\n    const isSelf = !!(data.is_self || data.selftext);\n    const bodyMd = isSelf ? (data.selftext || \"\") : (data.url ? \"[External link](\" + data.url + \")\" : \"\");\n\n    // Create markdown content\n    const frontMatter = [\n      \"---\",\n      \"source: reddit\",\n      \"type: post\",\n      \"id: t3_\" + postId,\n      \"subreddit: \" + subreddit,\n      \"author: \" + (data.author ? \"u/\" + data.author : \"u/unknown\"),\n      \"created_utc: \" + createdUtc,\n      \"saved_checked_at: \" + new Date().toISOString(),\n      \"permalink: \" + permalink,\n      \"selfpost: \" + isSelf,\n      \"---\"\n    ].join(\"\\n\");\n\n    const content = frontMatter + \"\\n\\n# \" + title + \"\\n\\n\" + bodyMd + \"\\n\\n**Reddit:** \" + permalink + \"\\n\";\n\n    const safeTitle = slug(title);\n    const fileBase = fmtDate(createdUtc) + \"_\" + subreddit.replace(\"/\", \"-\") + \"_\" + safeTitle;\n    const fileName = fileBase + \".md\";\n    const absPath = BASE_DIR + \"/\" + fileName;\n\n    out.push({\n      json: {\n        idx: out.length,\n        fileName: fileName,\n        absPath: absPath,\n        content: content,\n        postId: postId\n      }\n    });\n  }\n\n  // Update the checkpoint index\n  staticData.processedIndex = endIndex;\n\n  console.log(\"Processed \" + out.length + \" unique posts\");\n  console.log(\"Updated checkpoint to index: \" + staticData.processedIndex);\n\n  if (endIndex >= input.length) {\n    console.log(\"Finished processing all Reddit items!\");\n  }\n\n  return out;"
+      },
+      "id": "0aaef3b1-1f31-4feb-8473-3ba966ebd1f5",
+      "name": "Prepare Markdown for New Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://www.reddit.com/comments/{{$json.postId}}.json?raw_json=1&sort=top&limit=20",
+        "options": {
+          "splitIntoItems": false
+        }
+      },
+      "id": "c8a87467-a909-429e-9a88-b78e1aca49f2",
+      "name": "Fetch Post Comments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        576,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Now the merged item already contains both the base (content, fileName, absPath)\n// and the HTTP result under json.comments. Just append.\n\nreturn $input.all().map(item => {\n  const j = item.json || {};\n  const orig = j.content || '';\n  const res  = j.comments;\n\n  // comments listing is the second element of the array\n  let listing = null;\n  if (Array.isArray(res)) listing = res[1];\n  else if (res?.kind === 'Listing') {\n    const first = res.data?.children?.[0];\n    if (first?.kind === 't1') listing = res;\n  }\n\n  const children = listing?.data?.children || [];\n  const comments = children\n    .map(c => c?.data)\n    .filter(d => d && typeof d.body === 'string' && !d.stickied && !d.removed_by_category);\n\n  let md = '';\n  if (comments.length) {\n    md += '\\n\\n## Comments (top)\\n';\n    for (const c of comments) {\n      const author = c.author ? `u/${c.author}` : 'u/unknown';\n      const op     = c.is_submitter ? ' (OP)' : '';\n      const score  = Number.isFinite(c.score) ? ` · ${c.score} pts` : '';\n      const when   = new Date((c.created_utc || 0) * 1000).toLocaleString('en-GB');\n      const perm   = c.permalink ? `https://www.reddit.com${c.permalink}` : '';\n      md += `\\n---\\n**${author}${op}** · ${when}${score}\\n\\n${c.body}\\n`;\n      if (perm) md += `\\n[View on Reddit](${perm})\\n`;\n    }\n  }\n\n  return { json: { ...j, content: orig + md } };\n});\n"
+      },
+      "id": "d1491c3c-7556-4c06-a4c9-dc8efeac92d9",
+      "name": "Append Comments to Markdown",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  const j = item.json || {};\n  const content  = String(j.content ?? '');\n  const fileName = j.fileName || 'reddit_saved.md';\n  const absPath  = j.absPath  || `/tmp/${fileName}`;\n\n  return {\n    json: { absPath, fileName },\n    binary: {\n      data: {\n        data: Buffer.from(content, 'utf8').toString('base64'),\n        fileName,\n        mimeType: 'text/markdown'\n      }\n    }\n  };\n});\n"
+      },
+      "id": "601343c2-2697-4503-a20a-3e469cedaad3",
+      "name": "Make Binary Markdown",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "fileName": "={{$json[\"absPath\"]}}",
+        "options": {}
+      },
+      "id": "398a77aa-a3c0-48a9-9f65-229cdd9d9886",
+      "name": "Write Markdown File",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add a stable index so we can merge the two branches later\nreturn $input.all().map((it, i) => ({ json: { ...it.json, idx: i } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        112
+      ],
+      "id": "4d2066b2-ad84-4f99-af97-e66ae3a8ba52",
+      "name": "Add Index"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Tag HTTP results with the same idx using pairedItem,\n// so we can merge them with the base branch.\nreturn $input.all().map(item => {\n  const idx = (item.pairedItem && typeof item.pairedItem.item === 'number')\n    ? item.pairedItem.item\n    : 0;\n  return { json: { idx, comments: item.json } };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        192
+      ],
+      "id": "5c53847a-360f-4ad6-a510-8e7a718389ee",
+      "name": "Wrap Comments"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "fieldsToMatchString": "idx",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1024,
+        112
+      ],
+      "id": "0792de23-0947-4a37-8a3b-8ab0394d36c0",
+      "name": "Merge"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Saved Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Saved Items": {
+      "main": [
+        [
+          {
+            "node": "Prepare Markdown for New Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Markdown for New Items": {
+      "main": [
+        [
+          {
+            "node": "Add Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Post Comments": {
+      "main": [
+        [
+          {
+            "node": "Wrap Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Comments to Markdown": {
+      "main": [
+        [
+          {
+            "node": "Make Binary Markdown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make Binary Markdown": {
+      "main": [
+        [
+          {
+            "node": "Write Markdown File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Markdown File": {
+      "main": [
+        []
+      ]
+    },
+    "Add Index": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Post Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wrap Comments": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Append Comments to Markdown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "7eaa9acc-8dae-40f9-bbb4-4275c673c190",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a635a00cc5197236e68256b716932a3e388bea6375a7bb77222f610fb3c18685"
+  },
+  "id": "0xkmZUJrkbuPzGvN",
+  "tags": []
+}
